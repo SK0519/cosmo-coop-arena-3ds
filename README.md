@@ -1,5 +1,9 @@
 # Cosmo Co-op Arena
 
+![New Nintendo 3DS hardware during the Crossplay Lab LAN test](docs/new-3ds-crossplay.gif)
+
+*New Nintendo 3DS実機とブラウザーのLAN協力プレイ検証映像（Crossplay Lab試作版）。*
+
 A 3DS Maker sample for two-player online action. The same client project targets New Nintendo 3DS and the browser. Fight one charging enemy, interrupt attacks and follow up on an ally's special. One player can fill the second slot with server-controlled ally AI.
 
 3DS Maker向けの2人協力アクションサンプルです。ひとりで遊ぶ場合は味方AIを呼べます。 [戦闘判定の仕様](docs/combat-rules.ja.md)

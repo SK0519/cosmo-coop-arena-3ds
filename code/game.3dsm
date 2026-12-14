@@ -1,0 +1,422 @@
+const DEFAULT_URL = "ws://127.0.0.1:18835"
+const HERO = "JiraiChan4000.glb"
+const MONSTER = "Enemy01_1500.glb"
+const INK = 0x101F30
+const PANEL = 0x213849
+const EDGE = 0x486475
+const WHITE = 0xF3F7FD
+const MINT = 0x9FF2D1
+const CORAL = 0xFFAA89
+const CYAN = 0x8CDDFE
+const MUTED = 0xA8BACB
+const GOLD = 0xFFD087
+
+fn init()
+  url = load("server",DEFAULT_URL)
+  conn = nil
+  screen = 0
+  tick = 0
+  line1 = "CONNECT TO THE COMBAT ROOM"
+  map_load("ArenaUnlit10000.glb")
+  hero_colors = [MINT,CYAN]
+end
+
+fn leave(reason)
+  if conn!=nil then net_close(conn) end
+  conn=nil
+  screen=0
+  line1=reason
+end
+
+fn valid_url(value)
+  if value==nil then return false end
+  return sub(value,0,5)=="ws://" or sub(value,0,6)=="wss://"
+end
+
+fn connect_room()
+  if not valid_url(url) then
+    line1="ENTER A WS:// SERVER ADDRESS"
+    return
+  end
+  conn=net_connect(url,"json",["snapshot"])
+  if conn==nil then
+    line1="COULD NOT START CONNECTION"
+    return
+  end
+  screen=1
+  line1="CONNECTING..."
+  connect_tick=tick
+  tx_seq=0
+  queued=0
+  local_slot=-1
+  server_tick=-1
+  last_snapshot=tick
+  players=[]
+  enemies=[]
+  fx=[]
+  cover=[]
+  status=0
+  meter=[0,0,0,-1,0,0]
+  predicted=0
+  preview_seq=-1
+  preview_at=0
+end
+
+fn send(message)
+  return net_send(conn,json_object(message))
+end
+
+fn blend()
+  return min(1,max(0,(tick+render_alpha()-last_snapshot)/6))
+end
+
+fn angle_lerp(a,b,t)
+  return a+((b-a+540)%360-180)*t
+end
+
+fn rebuild(old,incoming,u)
+  fresh=[]
+  for i=0,len(incoming)-1 do
+    row=incoming[i]
+    x,z,yaw=row[1],row[2],row[3]
+    for j=0,len(old)-1 do
+      prev=old[j]
+      if prev[0]!=row[0] then continue end
+      if dist2d(prev[4],prev[5],x,z)<=.7 then
+        x=lerp(prev[1],prev[4],u)
+        z=lerp(prev[2],prev[5],u)
+        yaw=angle_lerp(prev[3],prev[6],u)
+      end
+      break
+    end
+    add(fresh,[row[0],x,z,yaw,row[1],row[2],row[3],row[4],row[5],row[6],row[8],row[9],row[10],row[11],row[12]])
+  end
+  return fresh
+end
+
+fn local_player()
+  for i=0,len(players)-1 do
+    if players[i][0]==local_slot then return players[i] end
+  end
+  return nil
+end
+
+fn snapshot(data)
+  stamp=json_get(data,"tick",-1)
+  if stamp<=server_tick then return end
+  u=blend()
+  players=rebuild(players,json_get(data,"p",[]),u)
+  enemies=rebuild(enemies,json_get(data,"e",[]),u)
+  fx=json_get(data,"fx",[])
+  meter=json_get(data,"meter",[0,0,0,-1,0,0])
+  status=json_get(data,"result",0)
+  server_tick=stamp
+  last_snapshot=tick
+  p=local_player()
+  if p!=nil and predicted>0 and p[13]>=preview_seq then
+    if p[14]!=preview_seq or p[7]!=predicted then predicted=0 end
+  end
+end
+
+fn receive()
+  for i=0,7 do
+    event,data=net_poll(conn)
+    if event==nil then return end
+    if event=="error" or event=="closed" then
+      leave("DISCONNECTED / CHECK SERVER")
+      return
+    end
+    if event!="message" then continue end
+    kind=json_get(data,"type","")
+    if kind=="ready" then
+      screen=2
+      local_slot=json_get(data,"slot",-1)
+      cover=json_get(data,"cover",[])
+      log("COMBAT_JOIN,"..local_slot)
+    elseif kind=="snapshot" and screen==2 then
+      snapshot(data)
+    elseif kind=="full" then
+      leave("COMBAT ROOM FULL")
+      return
+    end
+  end
+end
+
+fn update()
+  tick=tick+1
+  if screen==0 then
+    if btnp(KEY_A) then connect_room() end
+    if btnp(KEY_Y) then
+      entered=kbd_input("Combat WebSocket URL",url)
+      if valid_url(entered) then
+        url=entered
+        save("server",url)
+      end
+    end
+    if btnp(KEY_L) then url="ws://127.0.0.1:18835" end
+    if btnp(KEY_START) then exit() end
+    return
+  end
+  if btnp(KEY_SELECT) then
+    leave("CONNECT TO THE COMBAT ROOM")
+    return
+  end
+  receive()
+  if screen==1 and tick-connect_tick>600 then leave("CONNECTION TIMED OUT") end
+  if screen!=2 then return end
+  if tick-last_snapshot>600 then
+    leave("SERVER TIMED OUT")
+    return
+  end
+  if btnp(KEY_R) and local_slot==0 then
+    predicted=0
+    queued=0
+    send([["type","reset"]])
+  end
+  if btnp(KEY_A) then queued=1
+  elseif btnp(KEY_Y) then queued=2
+  elseif btnp(KEY_X) then queued=3
+  elseif btnp(KEY_B) then queued=4 end
+  if queued>0 or tick%3==0 then
+    if send([["type","input"],["seq",tx_seq],["x",stick_x()],["z",-stick_y()],["act",queued]]) then
+      p=local_player()
+      if queued>0 and status==0 and len(players)==2 and p!=nil and p[8]>0 and p[7]<2 and (queued!=3 or p[10]>0) then
+        if predicted==0 or tick-preview_at>24 then
+          predicted=queued+1
+          if queued==4 then predicted=7 end
+          preview_seq=tx_seq
+          preview_at=tick
+        end
+      end
+      tx_seq=tx_seq+1
+      queued=0
+    end
+  end
+  if predicted>0 and tick-preview_at>46 then predicted=0 end
+end
+
+fn actor_age(row,u)
+  return max(0,server_tick-row[9]+u*2)
+end
+
+fn contact_tick(state)
+  if state==2 then return 3 end
+  if state==3 then return 7 end
+  return 5
+end
+
+fn blade(p,x,z,yaw,state,age)
+  wrist=62
+  height=.66
+  tilt=40
+  if state>=2 and state<=4 then
+    strike=contact_tick(state)
+    turn=min(1,age/strike)
+    after=min(1,max(0,(age-strike)/6))
+    wrist=lerp(100,-12,turn)-26*after
+    height=.69+.23*sin(turn*90)+.06*after
+    tilt=20+sin(turn*130)*52
+  end
+  offset=yaw-90
+  model_draw("RelayBlade.glb",x+.34*sin(offset),height,z+.34*cos(offset),0,yaw+wrist,tilt,1)
+end
+
+fn heroes(u)
+  for i=0,len(players)-1 do
+    p=players[i]
+    x,z=lerp(p[1],p[4],u),lerp(p[2],p[5],u)
+    yaw=angle_lerp(p[3],p[6],u)
+    state=p[7]
+    age=actor_age(p,u)
+    if p[0]==local_slot and predicted>0 and status==0 and (p[13]<preview_seq or p[14]==preview_seq and state==predicted) then
+      state=predicted
+      if p[14]!=preview_seq then age=0 end
+      age=max(age,(tick-preview_at)/3)
+    end
+    clip_name="idle"
+    t=(tick/60+p[0]*.09)%3
+    if state==1 then
+      clip_name="run"
+      t=(tick/60+p[0]*.13)%.667
+    elseif state>=2 and state<=4 then
+      clip_name="punch"
+      strike=contact_tick(state)
+      if age<=strike then t=.34*age/strike
+      else t=min(.71,.34+(age-strike)*.055) end
+    elseif state==6 then
+      clip_name="hit"
+      t=min(.74,age*.075)
+    elseif state==7 then
+      clip_name="slide"
+      t=min(.80,age*.1)
+    elseif state==5 then
+      clip_name="hard_land"
+      t=.92
+    end
+    plane_tex("contact_shadow.png",x,.028,z,.74,.62)
+    model_anim(HERO,x,0,z,0,yaw,0,1,clip_name,t)
+    if p[8]>0 then blade(p,x,z,yaw,state,age) end
+  end
+end
+
+fn monster(u)
+  if len(enemies)==0 then return end
+  e=enemies[0]
+  x,z=lerp(e[1],e[4],u),lerp(e[2],e[5],u)
+  yaw=angle_lerp(e[3],e[6],u)
+  state=e[7]
+  age=actor_age(e,u)
+  clip_name="Idle"
+  t=(tick/60)%2.4
+  if state==1 then
+    clip_name="Run"
+    t=(tick/60)%.6
+  elseif state==2 or state==3 then
+    clip_name="Attack_Claw"
+    contact=8
+    reach=1.75
+    if state==3 then
+      contact=16
+      reach=2.25
+    end
+    t=min(.62,age/contact*.62)
+    for i=0,4 do
+      bearing=yaw+(i-2)*33
+      depth=reach*.77
+      plane_tex("rally_ring.png",x+sin(bearing)*depth,.06,z+cos(bearing)*depth,.24,.24)
+    end
+  elseif state==4 then
+    clip_name="Attack_Claw"
+    t=min(1.09,.62+age*.053)
+  elseif state==6 then
+    clip_name="Hit"
+    t=min(.59,age*.055)
+  elseif state==5 then
+    clip_name="Death"
+    t=min(1.77,age*.065)
+  end
+  plane_tex("contact_shadow.png",x,.029,z,.70,.60)
+  model_anim(MONSTER,x,0,z,0,yaw,0,.92,clip_name,t)
+end
+
+fn effects(u)
+  now=server_tick+2*u
+  for i=0,len(fx)-1 do
+    f=fx[i]
+    lifetime=min(1,max(0,(now-f[3])/(f[4]-f[3])))
+    size=.50-.32*lifetime
+    if f[0]==1 then
+      billboard("spark_alpha.png",f[1],.80+lifetime*.3,f[2],size,size,lifetime*120)
+    else
+      for j=0,2 do
+        angle=j*120+lifetime*185
+        radius=.22+lifetime*.82
+        billboard("spell_alpha.png",f[1]+sin(angle)*radius,.48+j*.23,f[2]+cos(angle)*radius,.44,.44,angle)
+      end
+    end
+  end
+end
+
+fn geometry()
+  map_draw()
+  for i=0,len(cover)-1 do
+    r=cover[i]
+    x,z=(r[0]+r[2])*.5,(r[1]+r[3])*.5
+    w,d=r[2]-r[0],r[3]-r[1]
+    box_draw(x,.43,z,w,.86,d,0x354D63)
+    box_draw(x,.84,z,w,.10,d,0x80C0C6)
+  end
+end
+
+fn draw_top()
+  cls(0x304C63)
+  if screen!=2 then
+    cls(INK)
+    rectfill(25,51,350,138,PANEL)
+    print_center("COSMO UNIVERSE ZERO",200,88,WHITE,2)
+    print_center("SABER CO-OP",200,138,MINT)
+    return
+  end
+  camera(0,4.25,7.25,0,.45,-.18,7,48)
+  light_ambient(0x969FC0)
+  light_dir(-.54,-.78,-.42,0xF7DCCA)
+  u=blend()
+  geometry()
+  heroes(u)
+  monster(u)
+  effects(u)
+  if len(enemies)>0 then
+    e=enemies[0]
+    rectfill(85,8,230,27,INK)
+    print_center("CHARGER",200,12,WHITE)
+    rectfill(95,26,210,4,EDGE)
+    if e[8]>0 then rectfill(95,26,210*e[8]/600,4,CORAL) end
+    if status==0 and e[7]==3 then
+      rectfill(125,42,150,25,INK)
+      print_center("CHARGING!",200,49,GOLD)
+    elseif status==0 and e[7]==6 then
+      rectfill(125,42,150,25,INK)
+      print_center("STAGGERED",200,49,CYAN)
+    end
+  end
+  for i=0,len(players)-1 do
+    p=players[i]
+    x=12+p[0]*199
+    rectfill(x,207,177,24,INK)
+    name="P"..(p[0]+1)
+    if p[0]==1 and meter[4]>0 then name="AI" end
+    print(name,x+6,214,hero_colors[p[0]])
+    rectfill(x+36,215,132,5,EDGE)
+    if p[8]>0 then rectfill(x+36,215,132*p[8]/100,5,hero_colors[p[0]]) end
+  end
+  if status>0 or len(players)<2 then
+    rectfill(102,94,196,44,INK)
+    if status==1 then print_center("ARENA CLEAR",200,109,MINT)
+    elseif status==2 then print_center("PARTY DOWN",200,109,CORAL)
+    else print_center("WAITING FOR PLAYER 2",200,109,WHITE) end
+  end
+end
+
+fn draw_bottom()
+  cls(INK)
+  rectfill(0,0,320,28,PANEL)
+  print("SABER CO-OP",12,9,WHITE)
+  if screen!=2 then
+    print(line1,14,51,MINT)
+    print(url,14,76,WHITE)
+    if screen==0 then
+      print("A  CONNECT",14,119,WHITE)
+      print("Y  EDIT SERVER",14,145,WHITE)
+      print("L  LOCALHOST",14,171,MUTED)
+    else print("SELECT  CANCEL",14,200,WHITE) end
+    return
+  end
+  print("P"..(local_slot+1).."   "..len(players).."/2",199,9,MINT)
+  rectfill(13,38,294,66,PANEL)
+  if meter[2]>0 then
+    print("CHAIN  P"..(meter[3]+1).."  x"..((10+meter[1])/10),23,49,GOLD)
+    print("OTHER PLAYER: LAND YOUR PA",23,69,WHITE)
+    rectfill(23,88,270,5,EDGE)
+    rectfill(23,88,270*meter[2]/(20+2*meter[1]),5,GOLD)
+  else
+    print("PARTY COMBO  "..meter[0].."/9",23,49,MINT)
+    for i=0,8 do
+      col=EDGE
+      if i<meter[0] then col=MINT end
+      rectfill(23+i*30,71,27,12,col)
+    end
+  end
+  p=local_player()
+  if p!=nil then
+    if p[10]>0 then print("PA READY  /  X",17,116,GOLD)
+    else print("PA PREP  "..p[11].."/3",17,116,WHITE) end
+  end
+  if meter[5]==2 then print("CHARGE INTERRUPTED",17,136,MINT)
+  elseif meter[5]==4 then print("CHAIN FOLLOWUP!",17,136,GOLD) end
+  print("A  QUICK",17,162,WHITE)
+  print("Y  HEAVY",160,162,WHITE)
+  print("X  PA",17,181,WHITE)
+  print("B  SWAY",160,181,WHITE)
+  rectfill(0,204,320,36,PANEL)
+  print("R  RESET (P1)   SELECT  LEAVE",15,215,MUTED)
+end

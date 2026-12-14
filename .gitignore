@@ -1,0 +1,16 @@
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.jsonl
+*.3dsx
+*.cia
+*.exe
+*.zip
+/exports/
+/results/
+/save-a.bin
+/save-b.bin
+/.maker/

@@ -8,6 +8,12 @@ A 3DS Maker sample for two-player online action. The same client project targets
 
 3DS Maker向けの2人協力アクションサンプルです。ひとりで遊ぶ場合は味方AIを呼べます。 [戦闘判定の仕様](docs/combat-rules.ja.md)
 
+## New Nintendo 3DSの実機性能
+
+開発時の負荷検証版では、立体視オフのNew Nintendo 3DS実機1台とブラウザー3枠を公開WSSで接続し、**プレイヤー4人・敵16体・Unlit背景10,000三角形・半透明FX64枚・接地影24枚・両画面UI**を動かしました。4人同時攻撃を含む18秒間の全18回のFPSサンプルが**59 FPS**で、描画提出間隔は**平均16.714 ms、P99 16.927 ms、最長17.882 ms**でした。これは約60 Hz相当を維持できた実測例です。
+
+描画のみの別試験では、プレイヤー4体・敵16体・背景で計50,000三角形の構成でも、全15回のFPSサンプルで59 FPSを記録しました。負荷条件、GPUスキニングキャッシュ使用量、Azaharとの比較は[実機性能検証レポート](docs/performance.ja.md)に掲載しています。公開版は2人協力サンプルで、各負荷試験には開発時の専用ビルドを使いました。
+
 ## Start the server
 
 Use Python 3.11 or newer. From the repository root, run:
